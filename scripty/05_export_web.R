@@ -87,7 +87,24 @@ out <- list(
     hit         = PAR$cena_hitu,
     max_club    = PAR$max_z_klubu,
     max_cand    = PAR$max_kandidatu,
-    warnings    = as.list(D$zpravy)
+    warnings    = as.list(D$zpravy),
+    # pro záložku "About the model"
+    model = list(
+      hl_kol        = PAR$hl_kol,
+      prior_konec   = PAR$prior_konec,
+      prior_w0      = round(vaha_prioru(0,  PAR$prior_start, PAR$prior_konec, PAR$prior_tvar), 2),
+      prior_w10     = round(vaha_prioru(10, PAR$prior_start, PAR$prior_konec, PAR$prior_tvar), 2),
+      tym_konec     = PAR$tym_konec,
+      w_minula      = round(D$w_minula, 3),
+      hl_tym_dny    = PAR$hl_tym_dny,
+      ma_historii   = D$ma_historii,
+      promoted      = as.list(D$novacci),
+      relegated     = as.list(D$sestupujici),
+      check_rows    = D$kontrola$radku,
+      check_ok      = D$kontrola$sedi,
+      check_dgw     = D$kontrola$nesedi_dvojkolo,
+      check_bad     = D$kontrola$nesedi_skutecne
+    )
   ),
   players  = hraci,
   fixtures = zapasy,

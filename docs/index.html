@@ -117,6 +117,14 @@ tr.click{cursor:pointer}
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .filters > *{flex:1 1 150px}
 .more{margin-top:10px}
+.prose{max-width:780px}
+.prose h2{font-size:16px;margin:20px 0 6px}
+.prose h2:first-child{margin-top:0}
+.prose p,.prose li{line-height:1.6}
+.prose ul{padding-left:20px;margin:6px 0}
+.prose li{margin:4px 0}
+.diag{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:8px}
+.diag .stat{font-size:13px;line-height:1.5}
 </style>
 </head>
 <body>
@@ -129,6 +137,7 @@ tr.click{cursor:pointer}
   <nav class="tabs" role="tablist">
     <button role="tab" aria-selected="true" data-tab="team">My team</button>
     <button role="tab" aria-selected="false" data-tab="players">All players</button>
+    <button role="tab" aria-selected="false" data-tab="about">About the model</button>
   </nav>
 
   <!-- ======================= MY TEAM ======================= -->
@@ -221,6 +230,11 @@ tr.click{cursor:pointer}
       <button class="btn ghost more" id="pl-more" hidden>Show more</button>
       <p class="sub" style="margin-top:10px"><b>GW <span class="gw-next"></span></b> = projected points next gameweek (already multiplied by chance of playing and number of matches). <b>Horizon</b> = weighted average per gameweek over GW <span class="hz"></span>. <b>Mins</b> = expected minutes per match.</p>
     </div>
+  </section>
+
+  <!-- ======================= ABOUT ======================= -->
+  <section id="tab-about" hidden>
+    <div class="card prose" id="about"></div>
   </section>
 </div>
 
@@ -457,6 +471,55 @@ function renderPlayers(){
   $("#pl-more").textContent = `Show more (${list.length - plLimit} left)`;
 }
 
+/* ---------- about tab ---------- */
+function renderAbout(){
+  const m = M.model || {};
+  const v = (x, d = "?") => x ?? d;
+  const list = a => (a || []).map(esc).join(", ");
+  const chk = m.check_rows ? `${m.check_ok} of ${m.check_rows} player-gameweeks match FPL's own points exactly${m.check_dgw ? ` (${m.check_dgw} mismatches from double gameweeks are expected)` : ""}. Real mismatches: <b>${m.check_bad}</b>${m.check_bad ? " — FPL has probably changed a scoring rule." : "."}` : "Not available.";
+  $("#about").innerHTML = `
+<h2>What this tool is</h2>
+<p>It estimates how many points each player is likely to score in the coming gameweeks, then picks the starting eleven, bench and captain that maximise the total for <b>your</b> squad, and lists the transfers that raise it — within the real rules of the game (2/5/5/3 squad, legal formations, at most ${v(M.max_club)} players from one club, captain scores double).</p>
+<p>It is a <b>decision aid, not an oracle</b>. Treat the numbers as a starting point and override them whenever you know something the model doesn't.</p>
+
+<h2>How a player's score is estimated</h2>
+<ul>
+<li><b>The player's own form</b> — this season's points are broken into their components (appearance, goals, assists, bonus, defensive contribution, saves, cards…), with older gameweeks counting less: a gameweek from ${v(m.hl_kol)} gameweeks ago counts half as much as the latest one.</li>
+<li><b>The opponents</b> — attacking components are scaled by how many goals the player's team is expected to score against the upcoming opponents; clean sheets and the deduction for goals conceded come straight from the team model, because they are team events.</li>
+<li><b>Availability</b> — the projection is multiplied by the chance of playing from the FPL injury status. A doubtful player drops down the list rather than vanishing.</li>
+<li><b>Fixture count</b> — a team with two matches in a gameweek scores twice, a team with none scores zero.</li>
+</ul>
+<p>${v(M.last_gw)} gameweeks have been played, which is too few to judge anyone on this season alone. So form is <b>blended with last season (2025/26)</b>: the prior counts like ${v(m.prior_w0)} matches for a player with no appearances yet, like ${v(m.prior_w10)} after ten, and disappears after ${v(m.prior_konec)}. Players with no Premier League history are pulled toward the average of their position.</p>
+
+<h2>Team strength and expected goals</h2>
+<p>A weighted Poisson model of every result separates each club's attack from its defence and includes home advantage. Older matches count less (half weight after ${v(m.hl_tym_dny)} days), and last season's matches fade out completely by gameweek ${v(m.tym_konec)}. The model gives the expected goals for and against in every upcoming match — the numbers in the fixtures and team panels — and from them the win/draw/loss and clean-sheet chances.</p>
+<p>Promoted teams have no top-flight record, and nothing says which relegated side each one resembles, so they <b>inherit the average of all relegated teams</b>: every last-season match of a relegated team is shared equally among the promoted ones. After a few gameweeks their own results take over.</p>
+
+<h2>Next gameweek vs. horizon</h2>
+<p><b>GW ${v(M.next_gw)}</b> is the projection for the next gameweek only — this is what picks your XI, bench order and captain. <b>Horizon</b> is the average per gameweek over the next ${v(M.horizon)} gameweeks (GW ${(M.horizon_gws || []).join("–")}), each counting ${v(M.decay)}× as much as the one before, so a good run of fixtures beats one easy match.</p>
+
+<h2>How transfers are ranked</h2>
+<p>For every legal one-for-one swap the best XI with captain is recomputed with the incoming player instead of the outgoing one, and the difference is converted to points over the whole horizon. That makes it comparable with the one-off −${v(M.hit)} for an extra transfer, shown in the <i>After −${v(M.hit)}</i> column. The gain for the next gameweek alone is shown for information. Only players currently flagged as available are suggested.</p>
+
+<h2>What it deliberately ignores</h2>
+<ul>
+<li><b>Chips</b> — wildcard, free hit, triple captain, bench boost.</li>
+<li><b>Multi-week transfer plans</b> — suggestions are single swaps, not a plan that banks free transfers or combines two moves.</li>
+<li><b>Purchase prices</b> — FPL refunds only half of a price rise, but your purchase prices are not public, so the page sells at the current price. A player who rose may sell for slightly less.</li>
+<li><b>Transfers after the last deadline</b> — your squad is read as it was at the last deadline.</li>
+<li><b>Automatic substitutions</b>, rotation, new managers and press-conference news beyond the official injury flag.</li>
+</ul>
+<p class="note">The settings that control how fast old form is forgotten, how quickly last season stops mattering and how fast the horizon decays are <b>educated guesses</b>, not calibrated values. Treat differences of a tenth of a point as noise.</p>
+
+<h2>Diagnostics</h2>
+<div class="diag">
+  <div class="stat"><b>Data</b><br>Model uses results through GW ${v(M.last_gw)}${M.running_gw ? `; GW ${M.running_gw} is in progress` : ""}. Downloaded ${M.data_from ? fmtTime(M.data_from) : "?"}; updated automatically every 6 hours when something changes.</div>
+  <div class="stat"><b>Point breakdown check</b><br>${chk}</div>
+  <div class="stat"><b>Last season's weight</b><br>${m.ma_historii === false ? "2025/26 data missing — this season only." : `In the team model now: <b>${v(m.w_minula)}</b> (zero from GW ${v(m.tym_konec)}).`}</div>
+  <div class="stat"><b>Promoted teams</b><br>${m.promoted && m.promoted.length ? `${list(m.promoted)} inherit the average of ${list(m.relegated)}.` : "None this season."}</div>
+</div>`;
+}
+
 /* ---------- wiring ---------- */
 function seg(el, cb){
   el.addEventListener("click", e => {
@@ -501,6 +564,7 @@ async function init(){
     document.querySelectorAll(".tabs button").forEach(x => x.setAttribute("aria-selected", x === b));
     $("#tab-team").hidden = b.dataset.tab !== "team";
     $("#tab-players").hidden = b.dataset.tab !== "players";
+    $("#tab-about").hidden = b.dataset.tab !== "about";
   }));
 
   $("#team-link").addEventListener("input", onLink);
@@ -521,7 +585,7 @@ async function init(){
   ["#pl-q", "#pl-pos", "#pl-team", "#pl-max"].forEach(s => $(s).addEventListener("input", () => { plLimit = 100; renderPlayers(); }));
   $("#pl-more").addEventListener("click", () => { plLimit += 100; renderPlayers(); });
 
-  renderFixtures(); renderTeams(); renderPlayers();
+  renderFixtures(); renderTeams(); renderPlayers(); renderAbout();
 
   const link = store.get("fpl_team_link");
   if (link) { $("#team-link").value = link; onLink(); }
