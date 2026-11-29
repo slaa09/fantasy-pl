@@ -117,6 +117,14 @@ tr.click{cursor:pointer}
 .filters{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px}
 .filters > *{flex:1 1 150px}
 .more{margin-top:10px}
+details.manual{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+details.manual > summary{cursor:pointer;color:var(--accent);font-weight:600}
+.mpos{font-size:12px;font-weight:700;color:var(--muted);margin:12px 0 4px;letter-spacing:.04em}
+.mgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px}
+.mgrid input{padding:6px 8px}
+input.bad{border-color:var(--neg);outline-color:var(--neg)}
+input.good{border-color:var(--accent)}
+#manual-status{margin-top:10px}
 .prose{max-width:780px}
 .prose h2{font-size:16px;margin:20px 0 6px}
 .prose h2:first-child{margin-top:0}
@@ -166,6 +174,16 @@ tr.click{cursor:pointer}
               <p>The data is public and contains no password; this page reads it in your browser and sends it nowhere.</p>
             </details>
           </div>
+
+          <details class="manual" id="manual-box">
+            <summary>…or enter your 15 players manually</summary>
+            <p class="sub" style="margin:6px 0 0">Start typing a name and pick the player from the list. If you loaded your team above, it is already filled in here — change players to include transfers you made after the deadline, or to try out a different squad.</p>
+            <div id="manual-slots"></div>
+            <div class="row" style="margin-top:10px;align-items:center">
+              <div id="manual-status" class="sub" style="margin:0"></div>
+              <button class="btn ghost" id="manual-clear" type="button">Clear all</button>
+            </div>
+          </details>
 
           <div class="row" style="margin-top:14px" id="opts" hidden>
             <div><label for="ft">Free transfers</label><input type="number" id="ft" min="0" max="5" step="1" value="1"></div>
@@ -340,15 +358,21 @@ function renderSquad(){
         .map(x => chip(x, x === r.cap ? "C" : x === r.vice ? "V" : "")).join("")}</div>`).join("");
   $("#bench").innerHTML = r.bench.map(x => chip(x, "")).join("");
 
-  // what the user's current line-up would score (positions 1-11, their captain)
-  const cur = squad.picks.filter(k => k.position <= 11 && byId[k.element]);
-  let curPts = cur.reduce((s, k) => s + byId[k.element].proj_n, 0);
-  const cc = squad.picks.find(k => k.is_captain && byId[k.element]);
-  if (cc) curPts += byId[cc.element].proj_n;
-  const diff = r.value - curPts;
+  // what the user's current line-up would score (positions 1-11, their captain) —
+  // only when the squad is exactly the one loaded from FPL
+  let curStat = "";
+  if (squad.picks) {
+    const cur = squad.picks.filter(k => k.position <= 11 && byId[k.element]);
+    let curPts = cur.reduce((s, k) => s + byId[k.element].proj_n, 0);
+    const cc = squad.picks.find(k => k.is_captain && byId[k.element]);
+    if (cc) curPts += byId[cc.element].proj_n;
+    const diff = r.value - curPts;
+    curStat = `<div class="stat"><div class="k">Your current XI as picked</div><div class="v">${f1(curPts)}${diff > 0.05 ? ` <small>+${f1(diff)} available</small>` : ""}</div></div>`;
+  }
+  const value = squad.players.reduce((s, x) => s + x.price, 0);
   $("#stats").innerHTML = `
     <div class="stat"><div class="k">Optimised XI, GW ${M.next_gw}</div><div class="v">${f1(r.value)} <small>pts</small></div></div>
-    <div class="stat"><div class="k">Your current XI as picked</div><div class="v">${f1(curPts)}${diff > 0.05 ? ` <small>+${f1(diff)} available</small>` : ""}</div></div>
+    ${curStat || `<div class="stat"><div class="k">Squad value</div><div class="v">£${f1(value)}m</div></div>`}
     <div class="stat"><div class="k">Captain / vice</div><div class="v" style="font-size:16px">${esc(r.cap.name)} / ${esc(r.vice.name)}</div></div>`;
   renderTransfers();
 }
@@ -415,6 +439,10 @@ function loadPicks(text, fromStore){
   const missing = j.picks.length - players.length;
   const gw = j.entry_history?.event;
   squad = { players, picks: j.picks, chip: j.active_chip };
+  lastPicks = j.picks;
+  fillManual(players.map(x => x.id));
+  store.set("fpl_manual", players.map(x => x.id).join(","));
+  $("#manual-status").textContent = players.length === 15 ? "Filled in from your loaded team." : "";
   if (j.entry_history && typeof j.entry_history.bank === "number" && !fromStore)
     $("#bank").value = (j.entry_history.bank / 10).toFixed(1);
   if (fromStore) { const b = store.get("fpl_bank"); if (b !== null) $("#bank").value = b; const f = store.get("fpl_ft"); if (f !== null) $("#ft").value = f; }
@@ -424,9 +452,83 @@ function loadPicks(text, fromStore){
   if (missing) notes.push(`${missing} of your players are not in the model's player list and were left out.`);
   if (gw && gw < picksGw()) notes.push(`This is your squad from GW ${gw}. Paste fresh data to include later transfers.`);
   if (j.active_chip === "freehit") notes.push("You played Free Hit in that gameweek — your real squad reverts next week.");
-  msg.innerHTML = `<div class="ok">Loaded squad from GW ${gw ?? "?"} · bank £${f1(+$("#bank").value)}${fromStore ? " · remembered from your last visit" : ""}. Transfers you made after that deadline are not included.</div>` +
+  msg.innerHTML = `<div class="ok">Loaded squad from GW ${gw ?? "?"} · bank £${f1(+$("#bank").value)}${fromStore ? " · remembered from your last visit" : ""}. Transfers you made after that deadline are not included — change those players in “enter your 15 players manually” below.</div>` +
     notes.map(n => `<div class="note">${esc(n)}</div>`).join("");
   if (!fromStore) $("#picks-json").value = "";
+  renderSquad();
+}
+
+/* ---------- manual squad entry ---------- */
+const SLOTS = { GK: 2, DEF: 5, MID: 5, FWD: 3 };
+let labelToId = {}, idToLabel = {}, lastPicks = null;
+
+function buildManual(){
+  const seen = {};
+  P.forEach(p => { const l = `${p.name} — ${p.team} · £${f1(p.price)}`; seen[l] = (seen[l] || 0) + 1; });
+  P.forEach(p => {
+    let l = `${p.name} — ${p.team} · £${f1(p.price)}`;
+    if (seen[l] > 1) l += ` (${p.full})`;
+    labelToId[l] = p.id; idToLabel[p.id] = l;
+  });
+  let html = "";
+  for (const pos of POS) {
+    const opts = P.filter(p => p.pos === pos).sort((a, b) => a.name.localeCompare(b.name))
+                  .map(p => `<option value="${esc(idToLabel[p.id])}"></option>`).join("");
+    html += `<datalist id="dl-${pos}">${opts}</datalist><div class="mpos">${pos}</div><div class="mgrid">` +
+      Array.from({ length: SLOTS[pos] }, (_, i) =>
+        `<input type="text" list="dl-${pos}" data-pos="${pos}" autocomplete="off" placeholder="${pos} ${i + 1}" aria-label="${pos} ${i + 1}">`).join("") +
+      `</div>`;
+  }
+  $("#manual-slots").innerHTML = html;
+}
+
+const manualInputs = () => [...document.querySelectorAll("#manual-slots input")];
+
+function fillManual(ids){
+  const left = ids.map(id => byId[id]).filter(Boolean);
+  manualInputs().forEach(el => {
+    const i = left.findIndex(p => p.pos === el.dataset.pos);
+    el.value = i >= 0 ? idToLabel[left.splice(i, 1)[0].id] : "";
+  });
+  checkManual();
+}
+
+// Resolve every box to a player id; returns the ids of a complete, valid squad or null.
+function checkManual(){
+  const els = manualInputs(), ids = [], used = new Set();
+  let filled = 0, bad = 0;
+  for (const el of els) {
+    const v = el.value.trim();
+    let id = labelToId[v];
+    if (v && id === undefined) {                       // typed just a name: accept if unique in this position
+      const n = v.toLowerCase(), hit = P.filter(p => p.pos === el.dataset.pos && (p.name.toLowerCase() === n || p.full.toLowerCase() === n));
+      if (hit.length === 1) { id = hit[0].id; el.value = idToLabel[id]; }
+    }
+    const ok = id !== undefined && byId[id].pos === el.dataset.pos && !used.has(id);
+    el.classList.toggle("bad", !!v && !ok); el.classList.toggle("good", ok);
+    if (v) filled++;
+    if (v && !ok) bad++;
+    if (ok) { used.add(id); ids.push(id); }
+  }
+  const pl = ids.map(id => byId[id]);
+  const club = {}; pl.forEach(p => club[p.team] = (club[p.team] || 0) + 1);
+  const over = Object.entries(club).filter(([, n]) => n > M.max_club).map(([t, n]) => `${n} from ${t}`);
+  const parts = [`${ids.length} / 15 players`, `£${f1(pl.reduce((s, p) => s + p.price, 0))}m`];
+  if (bad) parts.push(`<span class="neg">${bad} not recognised or duplicated — pick from the list</span>`);
+  if (over.length) parts.push(`<span class="neg">more than ${M.max_club} from one club (${esc(over.join(", "))})</span>`);
+  $("#manual-status").innerHTML = parts.join(" · ");
+  return ids.length === 15 && !bad && !over.length ? ids : null;
+}
+
+function onManual(){
+  const ids = checkManual();
+  if (!ids) { if (squad) { squad = null; $("#result").hidden = true; } return; }
+  const same = lastPicks && lastPicks.length === 15 && lastPicks.every(k => ids.includes(k.element));
+  squad = { players: ids.map(id => byId[id]), picks: same ? lastPicks : null };
+  store.set("fpl_manual", ids.join(","));
+  $("#opts").hidden = false; $("#result").hidden = false;
+  if (!same) $("#manual-status").innerHTML += lastPicks ? " · edited — differs from your loaded team" : "";
+  trLimit = 25;
   renderSquad();
 }
 
@@ -571,8 +673,13 @@ async function init(){
   $("#picks-json").addEventListener("input", e => loadPicks(e.target.value, false));
   $("#ft").addEventListener("input", () => { store.set("fpl_ft", $("#ft").value); squad && renderTransfers(); });
   $("#bank").addEventListener("input", () => { store.set("fpl_bank", $("#bank").value); squad && renderTransfers(); });
+  $("#manual-slots").addEventListener("change", onManual);
+  $("#manual-slots").addEventListener("input", e => { if (labelToId[e.target.value] !== undefined) onManual(); else checkManual(); });
+  $("#manual-box").addEventListener("toggle", () => { if ($("#manual-box").open) $("#opts").hidden = false; });
+  $("#manual-clear").addEventListener("click", () => { manualInputs().forEach(el => el.value = ""); store.del("fpl_manual"); onManual(); });
   $("#forget").addEventListener("click", () => {
-    ["fpl_picks", "fpl_bank", "fpl_ft", "fpl_team_link"].forEach(store.del);
+    ["fpl_picks", "fpl_bank", "fpl_ft", "fpl_team_link", "fpl_manual"].forEach(store.del);
+    lastPicks = null; manualInputs().forEach(el => el.value = ""); checkManual();
     squad = null; $("#result").hidden = true; $("#opts").hidden = true; $("#load-msg").innerHTML = "";
     $("#team-link").value = ""; onLink();
   });
@@ -585,12 +692,22 @@ async function init(){
   ["#pl-q", "#pl-pos", "#pl-team", "#pl-max"].forEach(s => $(s).addEventListener("input", () => { plLimit = 100; renderPlayers(); }));
   $("#pl-more").addEventListener("click", () => { plLimit += 100; renderPlayers(); });
 
-  renderFixtures(); renderTeams(); renderPlayers(); renderAbout();
+  renderFixtures(); renderTeams(); renderPlayers(); renderAbout(); buildManual(); checkManual();
 
   const link = store.get("fpl_team_link");
   if (link) { $("#team-link").value = link; onLink(); }
+  const b = store.get("fpl_bank"); if (b !== null) $("#bank").value = b;
+  const f = store.get("fpl_ft");   if (f !== null) $("#ft").value = f;
   const saved = store.get("fpl_picks");
+  const manual = store.get("fpl_manual");
   if (saved) loadPicks(saved, true);
+  if (manual) {
+    const ids = manual.split(",").map(Number).filter(id => byId[id]);
+    const fromPicks = (lastPicks || []).map(k => k.element);
+    if (ids.length !== fromPicks.length || ids.some(id => !fromPicks.includes(id))) {
+      fillManual(ids); $("#manual-box").open = true; onManual();
+    }
+  }
 }
 init();
 </script>
