@@ -1,0 +1,6 @@
+# Odvozené tabulky z 02_join.R — web ani app.R je nepoužívají, lze je kdykoli přegenerovat.
+data/data/db_*.rds
+
+.Rhistory
+.RData
+.Rproj.user/

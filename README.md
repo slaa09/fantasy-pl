@@ -17,10 +17,27 @@ a doporučení sestavy a přestupů.
 | `scripty/02_join.R`, `03_model.R` | analytické tabulky a model pro práci v R (pro web nejsou potřeba) |
 | `scripty/05_export_web.R` | **každé kolo** — spočítá model a zapíše `docs/data.json` |
 | `scripty/app.R` | Shiny appka; zároveň zdroj modelu, který používá i web |
-| `data/data/*.rds` | stažená data a logy cen a dostupnosti |
+| `data/data/*.rds` | stažená data a logy cen a dostupnosti (odvozené `db_*.rds` se necommitují) |
+| `.github/workflows/update-data.yml` | automatická aktualizace každých 6 h |
 | `docs/` | webová stránka |
 
-## Aktualizace dat každé kolo
+## Automatická aktualizace (GitHub Actions)
+
+Workflow `.github/workflows/update-data.yml` běží každých 6 hodin a jde
+spustit i ručně (záložka **Actions → Aktualizace dat FPL → Run workflow**).
+
+1. Ověří, že FPL API odpovídá. Když ne (typicky „game is being updated“ při
+   přechodu kol), běh se čistě přeskočí a zkusí se za 6 h.
+2. Spustí `04_update.R` (až 3 pokusy) a `05_export_web.R`.
+3. Commitne **jen** když FPL uzavřelo nové kolo (`data_checked`) nebo se
+   změnily ceny či zranění. Commit dělá `github-actions[bot]`, zpráva
+   obsahuje číslo kola, např. `Data GW12: nové uzavřené kolo (příští kolo 13)`.
+
+Výsledek každého běhu je v souhrnu běhu (Summary): 📦 = commit,
+✅ = nic nového, ⏭️ = API nedostupné. Ruční postup níže funguje dál
+(např. pro test nebo když Actions nepoběží).
+
+## Ruční aktualizace dat
 
 Ideálně **ráno po posledním zápase kola** (FPL kolo uzavře až po dopočítání
 bonusů) a případně ještě jednou **těsně před deadlinem**, protože ceny
@@ -31,7 +48,8 @@ cd data                                   # skripty se spouštějí z adresáře
 Rscript ../scripty/04_update.R            # 1) stáhne nová data
 Rscript ../scripty/05_export_web.R        # 2) spočítá model, zapíše docs/data.json
 cd ..
-git add docs/data.json data/              # 3) zveřejní
+git pull                                  # 3) stáhni případné commity od Actions
+git add docs/data.json data/data/{boot,program,zive,cena_log,stav_log}.rds
 git commit -m "Data GW13"                 #    (číslo kola podle výpisu skriptu)
 git push
 ```

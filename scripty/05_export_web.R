@@ -23,12 +23,16 @@ najdi_app <- function() {
 }
 
 # Vyhodnotí app.R kromě ui <- ..., server <- ... a shinyApp(...).
+# Přeskakuje i library() balíčků pro UI a optimalizaci — export je
+# nepoužívá a v GitHub Actions by jen zdržovaly instalaci (GLPK).
+JEN_PRO_APPKU <- c("shiny", "DT", "ompr", "ompr.roi", "ROI.plugin.glpk")
 exprs <- parse(najdi_app(), encoding = "UTF-8")
 for (e in exprs) {
   if (is.call(e)) {
-    hlava <- as.character(e[[1]])
+    hlava <- as.character(e[[1]])[1]
     if (identical(hlava, "shinyApp")) next
     if (hlava %in% c("<-", "=") && as.character(e[[2]]) %in% c("ui", "server")) next
+    if (identical(hlava, "library") && as.character(e[[2]]) %in% JEN_PRO_APPKU) next
   }
   suppressPackageStartupMessages(eval(e, envir = globalenv()))
 }

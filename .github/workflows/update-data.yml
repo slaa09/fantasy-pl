@@ -1,0 +1,144 @@
+# Automatická aktualizace dat FPL a webu (docs/data.json).
+#
+# Každých 6 hodin (a ručně přes "Run workflow"):
+#   1) ověří, že FPL API odpovídá (při přechodu kol hlásí "game is being updated"
+#      -> běh se čistě přeskočí, nepadá),
+#   2) spustí scripty/04_update.R a scripty/05_export_web.R,
+#   3) commitne jen pokud je NOVÉ UZAVŘENÉ KOLO (data_checked) nebo se změnily
+#      logy cen / zranění. Jinak skončí bez commitu.
+name: Aktualizace dat FPL
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Kontrola FPL API
+        id: api
+        run: |
+          ok=false
+          for i in 1 2 3 4; do
+            code=$(curl -sS -A "Mozilla/5.0 (fantasy-pl data update)" --max-time 60 \
+                     -o "$RUNNER_TEMP/boot.json" -w '%{http_code}' \
+                     https://fantasy.premierleague.com/api/bootstrap-static/ || echo 000)
+            if [ "$code" = "200" ] && jq -e '.events | length > 0' "$RUNNER_TEMP/boot.json" >/dev/null 2>&1; then
+              ok=true; break
+            fi
+            echo "Pokus $i/4: HTTP $code — $(head -c 200 "$RUNNER_TEMP/boot.json" 2>/dev/null | tr -d '\n')"
+            [ "$i" -lt 4 ] && sleep 60
+          done
+
+          if [ "$ok" != "true" ]; then
+            echo "::notice::FPL API je nedostupné nebo se hra aktualizuje — běh přeskočen, zkusí se za 6 h."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ FPL API nedostupné — přeskočeno." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          api_gw=$(jq '[.events[] | select(.data_checked == true) | .id] | max // 0' "$RUNNER_TEMP/boot.json")
+          ulozene_gw=$(jq '.meta.last_gw // 0' docs/data.json 2>/dev/null || echo 0)
+          echo "Poslední uzavřené kolo v API: $api_gw | v uložených datech: $ulozene_gw"
+          {
+            echo "ok=true"
+            echo "api_gw=$api_gw"
+            echo "ulozene_gw=$ulozene_gw"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Instalace R
+        if: steps.api.outputs.ok == 'true'
+        uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Instalace R balíčků (s cache)
+        if: steps.api.outputs.ok == 'true'
+        uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: |
+            any::httr2
+            any::jsonlite
+            any::dplyr
+            any::tidyr
+            any::purrr
+            any::tibble
+            any::stringr
+
+      - name: Stažení dat (04_update.R)
+        id: update
+        if: steps.api.outputs.ok == 'true'
+        working-directory: data
+        run: |
+          for i in 1 2 3; do
+            if Rscript ../scripty/04_update.R; then
+              echo "ok=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            echo "::warning::04_update.R selhal (pokus $i/3) — vracím data na poslední commit."
+            git checkout -- data
+            [ "$i" -lt 3 ] && sleep 120
+          done
+
+          # Po třech neúspěších: je to výpadek API (čistě přeskočit), nebo chyba skriptu (selhat)?
+          code=$(curl -sS -A "Mozilla/5.0 (fantasy-pl data update)" --max-time 60 -o /dev/null \
+                   -w '%{http_code}' https://fantasy.premierleague.com/api/bootstrap-static/ || echo 000)
+          if [ "$code" != "200" ]; then
+            echo "::notice::FPL API během aktualizace přestalo odpovídat (HTTP $code) — přeskočeno."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+            echo "⏭️ API vypadlo během aktualizace — přeskočeno." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "::error::04_update.R selhal 3× přestože API odpovídá — podívej se do logu výše."
+          exit 1
+
+      - name: Export pro web (05_export_web.R)
+        if: steps.update.outputs.ok == 'true'
+        working-directory: data
+        run: Rscript ../scripty/05_export_web.R
+
+      - name: Commit a push
+        if: steps.update.outputs.ok == 'true'
+        env:
+          API_GW: ${{ steps.api.outputs.api_gw }}
+          ULOZENE_GW: ${{ steps.api.outputs.ulozene_gw }}
+        run: |
+          nove_kolo=false
+          [ "$API_GW" -gt "$ULOZENE_GW" ] && nove_kolo=true
+          zmeny_logu=false
+          git diff --quiet -- data/data/cena_log.rds data/data/stav_log.rds || zmeny_logu=true
+          echo "nové kolo: $nove_kolo | změny logů: $zmeny_logu"
+
+          if [ "$nove_kolo" != "true" ] && [ "$zmeny_logu" != "true" ]; then
+            echo "Nic nového — bez commitu."
+            echo "✅ Žádné nové kolo ani změny cen/zranění — bez commitu (uzavřené kolo $API_GW)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          next_gw=$(jq '.meta.next_gw' docs/data.json)
+          if [ "$nove_kolo" = "true" ]; then
+            msg="Data GW${API_GW}: nové uzavřené kolo (příští kolo ${next_gw})"
+          else
+            msg="Data GW${API_GW}: změny cen/zranění (příští kolo ${next_gw})"
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/data/boot.rds data/data/program.rds data/data/zive.rds \
+                  data/data/cena_log.rds data/data/stav_log.rds docs/data.json
+          git status --short
+          git commit -m "$msg"
+          git pull --rebase origin main
+          git push origin HEAD:main
+          echo "📦 $msg" >> "$GITHUB_STEP_SUMMARY"
